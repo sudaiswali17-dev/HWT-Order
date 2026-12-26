@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HWT Orders</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" sizes="192x192" href="icon-192.png">
+<meta name="theme-color" content="#155e63">
+<style>
+:root{--bg:#eef0f1;--card:#fff;--ink:#1c2326;--mute:#667277;--line:#d3d9dc;--brand:#155e63;--on:#fff;--flag:#ffc933}
+@media(prefers-color-scheme:dark){:root{--bg:#14191b;--card:#1e2528;--ink:#e8edee;--mute:#99a6ab;--line:#333e42;--brand:#4fb3b9;--on:#0d1f20}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px system-ui,sans-serif}
+main{max-width:560px;margin:auto;padding:16px}
+h1{font-size:22px;margin:4px 0 16px}h3{margin:0;font-size:17px}
+input,select,button{font:inherit;padding:11px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);min-width:0}
+input,select{width:100%}
+button{cursor:pointer}.go{background:var(--brand);color:var(--on);border-color:var(--brand);font-weight:600}
+.stack{display:grid;gap:8px}.row{flex-wrap:wrap;display:flex;gap:8px;align-items:center;justify-content:space-between}
+.item{display:grid;grid-template-columns:64px 105px 1fr;gap:6px}
+.box{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;margin:10px 0}
+.new{border:2px solid var(--flag)}
+#banner{background:var(--flag);color:#1c2326;padding:12px;border-radius:6px;font-weight:700;margin-bottom:10px}
+small{color:var(--mute)}ul{padding:0;list-style:none;margin:8px 0}
+li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-top:1px solid var(--line)}
+li input{width:70px;padding:7px}
+</style>
+</head>
+<body>
+<main>
+<h1>HWT Orders</h1>
+<form id="login" class="stack" hidden>
+  <input id="email" type="email" placeholder="Email" required>
+  <input id="pass" type="password" placeholder="Password" required>
+  <button class="go">Log in</button>
+  <small id="err"></small>
+</form>
+<div id="app" hidden>
+  <div id="banner" hidden></div>
+  <details class="box"><summary><b>Add order</b></summary>
+    <form id="add" class="stack" style="margin-top:10px">
+      <input dir="auto" autocomplete="off" id="shop" placeholder="Shop name" required>
+      <input dir="auto" autocomplete="off" id="area" placeholder="Area / city" required>
+      <input dir="auto" autocomplete="off" id="adda" placeholder="Adda (transport service)">
+      <div id="items" class="stack"></div>
+      <button type="button" id="more">Add another item</button>
+      <button class="go">Save order</button>
+      <button type="button" id="cancel" hidden>Cancel edit</button>
+    </form>
+  </details>
+  <input dir="auto" autocomplete="off" id="search" type="search" placeholder="Search area">
+  <div id="totals"></div>
+  <div id="list"></div>
+  <div class="row"><button id="backup">Download backup</button><button id="out">Log out</button></div>
+</div>
+
+</main>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {getAuth,signInWithEmailAndPassword,onAuthStateChanged,signOut} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {initializeFirestore,persistentLocalCache,collection,doc,addDoc,updateDoc,deleteDoc,onSnapshot,runTransaction} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+const config = {
+  apiKey: "AIzaSyDCEGGBQtgHPSysW5YGiVfUQVsfD8nUF_4",
+  authDomain: "hwt-orders.firebaseapp.com",
+  projectId: "hwt-orders",
+  storageBucket: "hwt-orders.firebasestorage.app",
+  messagingSenderId: "552064454811",
+  appId: "1:552064454811:web:92a8ca6121a5199507363e"
+};
+
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
+const fb=initializeApp(config), auth=getAuth(fb);
+const db=initializeFirestore(fb,{localCache:persistentLocalCache()});
+const orders=collection(db,"orders");
+let all=[], me="", stop;
+
+onAuthStateChanged(auth,u=>{
+  $("login").hidden=!!u; $("app").hidden=!u;
+  stop?.(); all=[]; render();
+  if(!u) return;
+  me=u.email;
+  stop=onSnapshot(orders,s=>{
+    all=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>b.at-a.at);
+    render();
+  },e=>alert("Could not load orders: "+e.code));
+});
+$("login").onsubmit=e=>{
+  e.preventDefault(); $("err").textContent="";
+  signInWithEmailAndPassword(auth,$("email").value,$("pass").value)
+    .catch(()=>$("err").textContent="Login failed. Check email, password and internet.");
+};
+$("out").onclick=()=>signOut(auth);
+
+function addRow(){
+  const d=document.createElement("div"); d.className="item";
+  d.innerHTML=`<input type="number" autocomplete="off" min="1" placeholder="Qty" required>
+    <select><option>carton</option><option>bag</option></select>
+    <input dir="auto" autocomplete="off" placeholder="Product" required>`;
+  $("items").append(d);
+  return d;
+}
+addRow(); $("more").onclick=()=>addRow();
+
+let editing=null;
+function resetForm(){
+  editing=null; $("add").reset(); $("items").innerHTML=""; addRow();
+  $("cancel").hidden=true; $("add").closest("details").open=false;
+}
+$("cancel").onclick=resetForm;
+function startEdit(o){
+  resetForm(); editing=o;
+  $("shop").value=o.shop; $("area").value=o.area; $("adda").value=o.adda||"";
+  $("items").innerHTML="";
+  o.items.filter(i=>i.left>0).forEach(i=>{
+    const [q,u,n]=addRow().children;
+    q.min=0; q.value=i.left; u.value=i.unit; n.value=i.name;
+  });
+  $("cancel").hidden=false;
+  const d=$("add").closest("details"); d.open=true; d.scrollIntoView();
+}
+
+$("add").onsubmit=async e=>{
+  e.preventDefault();
+  const items=[...$("items").children].map(r=>{
+    const [q,u,n]=r.children;
+    return {left:Number(q.value),unit:u.value,name:n.value.trim()};
+  });
+  const head={shop:$("shop").value.trim(),area:$("area").value.trim(),adda:$("adda").value.trim(),by:me,seen:false};
+  const fail=x=>alert("Not saved: "+(x.code||x.message));
+  if(!editing){
+    addDoc(orders,{...head,items,at:Date.now()}).catch(fail);
+    return resetForm();
+  }
+  const old=editing, keep=items.filter(i=>i.left>0);
+  if(!keep.length) return alert("Keep at least one item, or delete the order.");
+  try{
+    await runTransaction(db,async t=>{
+      const ref=doc(db,"orders",old.id), now=(await t.get(ref)).data();
+      if(JSON.stringify(now.items)!==JSON.stringify(old.items)) throw Error("Order changed. Cancel and edit again.");
+      t.update(ref,{...head,items:[...old.items.filter(i=>i.left<1),...keep]});
+    });
+    resetForm();
+  }catch(x){fail(x)}
+};
+
+const isNew=o=>!o.seen&&o.by!==me;
+const pending=o=>o.items.some(i=>i.left>0);
+
+function render(){
+  const q=$("search").value.trim().toLowerCase();
+  const open=all.filter(pending);
+  const shown=open.filter(o=>o.area.toLowerCase().includes(q)).sort((a,b)=>isNew(b)-isNew(a));
+  const n=open.filter(isNew).length;
+  $("banner").hidden=!n;
+  $("banner").textContent=`${n} new order${n>1?"s":""}`;
+
+  const sum={};
+  shown.forEach(o=>o.items.forEach(i=>{
+    if(i.left<1) return;
+    const k=i.unit+"|"+i.name.toLowerCase();
+    sum[k]??={...i,left:0}; sum[k].left+=i.left;
+  }));
+  $("totals").innerHTML=shown.length?`<div class="box"><h3>${q?"Total pending in this search":"Total pending, all areas"}</h3><ul>${
+    Object.values(sum).map(i=>`<li><span><bdi>${esc(i.name)}</bdi></span><b>${i.left} ${i.unit}</b></li>`).join("")}</ul></div>`:"";
+
+  // keep numbers being typed when the list refreshes
+  const typed={};
+  document.querySelectorAll("#list input").forEach(x=>typed[x.dataset.k]=x.value);
+
+  $("list").innerHTML=shown.map(o=>`<div class="box ${isNew(o)?"new":""}" data-id="${o.id}">
+    <div class="row"><h3><bdi>${esc(o.shop)}</bdi></h3><small><bdi>${esc(o.area)}</bdi></small></div>
+    <small>${new Date(o.at).toLocaleDateString()}${o.by===me?(o.seen?", seen":", not seen yet"):isNew(o)?", NEW":""}</small>
+    ${o.adda?`<div>Adda: <b><bdi>${esc(o.adda)}</bdi></b></div>`:""}
+    <ul>${o.items.map((i,x)=>i.left>0?`<li><span>${i.left} ${i.unit} <bdi>${esc(i.name)}</bdi></span>
+      <input type="number" autocomplete="off" min="1" max="${i.left}" placeholder="Sent" data-k="${o.id}:${x}" data-i="${x}"></li>`:"").join("")}</ul>
+    <div class="row"><button data-a="del">Delete</button><button data-a="edit">Edit</button>${isNew(o)?'<button data-a="seen">Seen</button>':""}
+    <button class="go" data-a="send">Deduct sent</button></div></div>`).join("")
+    ||`<p><small>${q?"No pending orders for this area.":"No pending orders."}</small></p>`;
+
+  document.querySelectorAll("#list input").forEach(x=>x.value=typed[x.dataset.k]||"");
+}
+$("search").oninput=render;
+
+$("list").onclick=async e=>{
+  const a=e.target.dataset.a; if(!a) return;
+  const card=e.target.closest("[data-id]"), ref=doc(db,"orders",card.dataset.id);
+  const fail=x=>alert("Not saved: "+(x.code||x.message));
+  if(a==="edit") return startEdit(all.find(o=>o.id===card.dataset.id));
+  if(a==="seen") return updateDoc(ref,{seen:true}).catch(fail);
+  if(a==="del") return confirm("Delete this order?")&&deleteDoc(ref).catch(fail);
+  const sent=[...card.querySelectorAll("input")].filter(x=>x.value).map(x=>({x,i:+x.dataset.i,n:+x.value}));
+  if(!sent.length) return alert("Type how much was sent.");
+  if(sent.some(s=>!Number.isInteger(s.n)||s.n<1||s.n>+s.x.max)) return alert("Check the sent amount.");
+  try{
+    await runTransaction(db,async t=>{
+      const items=(await t.get(ref)).data().items;
+      sent.forEach(s=>{
+        if(s.n>items[s.i].left) throw Error("More than what is pending");
+        items[s.i].left-=s.n;
+      });
+      t.update(ref,{items});
+    });
+    sent.forEach(s=>{const x=document.querySelector(`#list input[data-k="${s.x.dataset.k}"]`); if(x) x.value="";});
+  }catch(x){fail(x)}
+};
+
+$("backup").onclick=()=>{
+  const cell=v=>`"${String(v).replace(/^[=+\-@]/,"'$&").replace(/"/g,'""')}"`;
+  const rows=[["Date","Shop","Area","Adda","Product","Unit","Pending"]];
+  all.forEach(o=>o.items.forEach(i=>rows.push([new Date(o.at).toLocaleDateString(),o.shop,o.area,o.adda||"",i.name,i.unit,i.left])));
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob(["\ufeff"+rows.map(r=>r.map(cell).join(",")).join("\n")],{type:"text/csv"}));
+  a.download="hwt-orders-backup.csv"; a.click();
+};
+</script>
+</body>
+</html>
