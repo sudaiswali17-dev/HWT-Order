@@ -193,8 +193,11 @@ $("list").onclick=async e=>{
   if(sent.some(s=>!Number.isInteger(s.n)||s.n<1||s.n>+s.x.max)) return alert("Check the sent amount.");
   const items=all.find(o=>o.id===card.dataset.id).items.map(i=>({...i}));
   if(sent.some(s=>s.n>items[s.i].left)) return alert("More than what is pending.");
-  sent.forEach(s=>{items[s.i].left-=s.n; s.x.value="";});
-  updateDoc(ref,{items}).catch(fail);
+  sent.forEach(s=>items[s.i].left-=s.n);
+  const done=items.every(i=>i.left<1);
+  if(done&&!confirm("Everything is sent. This order will be deleted. Continue?")) return;
+  sent.forEach(s=>s.x.value="");
+  (done?deleteDoc(ref):updateDoc(ref,{items})).catch(fail);
 };
 
 $("backup").onclick=()=>{
