@@ -59,7 +59,7 @@ li input{width:70px;padding:7px}
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {getAuth,signInWithEmailAndPassword,onAuthStateChanged,signOut} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import {initializeFirestore,persistentLocalCache,collection,doc,addDoc,updateDoc,deleteDoc,onSnapshot,runTransaction} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import {initializeFirestore,persistentLocalCache,collection,doc,addDoc,updateDoc,deleteDoc,onSnapshot} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 const config = {
   apiKey: "AIzaSyDCEGGBQtgHPSysW5YGiVfUQVsfD8nUF_4",
@@ -136,14 +136,11 @@ $("add").onsubmit=async e=>{
   }
   const old=editing, keep=items.filter(i=>i.left>0);
   if(!keep.length) return alert("Keep at least one item, or delete the order.");
-  try{
-    await runTransaction(db,async t=>{
-      const ref=doc(db,"orders",old.id), now=(await t.get(ref)).data();
-      if(JSON.stringify(now.items)!==JSON.stringify(old.items)) throw Error("Order changed. Cancel and edit again.");
-      t.update(ref,{...head,items:[...old.items.filter(i=>i.left<1),...keep]});
-    });
-    resetForm();
-  }catch(x){fail(x)}
+  const cur=all.find(o=>o.id===old.id), sig=o=>JSON.stringify(o.items.map(i=>[i.name,i.unit,i.left]));
+  if(!cur) return alert("This order was deleted.");
+  if(sig(cur)!==sig(old)) return alert("Order changed. Tap Cancel edit and edit again.");
+  updateDoc(doc(db,"orders",old.id),{...head,items:[...old.items.filter(i=>i.left<1),...keep]}).catch(fail);
+  resetForm();
 };
 
 const isNew=o=>!o.seen&&o.by!==me;
@@ -194,17 +191,10 @@ $("list").onclick=async e=>{
   const sent=[...card.querySelectorAll("input")].filter(x=>x.value).map(x=>({x,i:+x.dataset.i,n:+x.value}));
   if(!sent.length) return alert("Type how much was sent.");
   if(sent.some(s=>!Number.isInteger(s.n)||s.n<1||s.n>+s.x.max)) return alert("Check the sent amount.");
-  try{
-    await runTransaction(db,async t=>{
-      const items=(await t.get(ref)).data().items;
-      sent.forEach(s=>{
-        if(s.n>items[s.i].left) throw Error("More than what is pending");
-        items[s.i].left-=s.n;
-      });
-      t.update(ref,{items});
-    });
-    sent.forEach(s=>{const x=document.querySelector(`#list input[data-k="${s.x.dataset.k}"]`); if(x) x.value="";});
-  }catch(x){fail(x)}
+  const items=all.find(o=>o.id===card.dataset.id).items.map(i=>({...i}));
+  if(sent.some(s=>s.n>items[s.i].left)) return alert("More than what is pending.");
+  sent.forEach(s=>{items[s.i].left-=s.n; s.x.value="";});
+  updateDoc(ref,{items}).catch(fail);
 };
 
 $("backup").onclick=()=>{
