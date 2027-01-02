@@ -25,6 +25,7 @@ button{cursor:pointer}.go{background:var(--brand);color:var(--on);border-color:v
 small{color:var(--mute)}ul{padding:0;list-style:none;margin:8px 0}
 li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-top:1px solid var(--line)}
 li input{width:70px;padding:7px}
+#stats summary{padding:10px 0;border-top:1px solid var(--line);cursor:pointer}#stats ul{padding-left:16px}
 </style>
 </head>
 <body>
@@ -167,21 +168,27 @@ function render(){
 
   const s=n=>`${n} order${n===1?"":"s"}`;
   $("count").textContent=q?`${s(shown.length)} in this search (${open.length} total)`:`Total: ${s(open.length)}`;
-  const group=pairs=>{
+  const group=(arr,key)=>{
     const g={};
-    pairs.forEach(([name,value])=>{const k=name.toLowerCase();(g[k]??={name,list:[]}).list.push(value)});
+    arr.forEach(x=>{const name=key(x); (g[name.toLowerCase()]??={name,list:[]}).list.push(x)});
     return Object.values(g).sort((a,b)=>b.list.length-a.list.length);
   };
-  const section=(title,rows)=>`<h3>${title}</h3><ul>${rows.join("")||"<li>None</li>"}</ul>`;
-  const line=(name,v)=>`<li><bdi>${esc(name)}</bdi><b>${v}</b></li>`;
-  const products=group(shown.flatMap(o=>o.items.filter(i=>i.left>0).map(i=>[i.name,{...i,id:o.id}])));
-  $("stats").innerHTML=
-    section("Orders per Adda",group(shown.map(o=>[o.adda||"No Adda",1])).map(x=>line(x.name,x.list.length)))+
-    section("Orders per shop",group(shown.map(o=>[o.shop,1])).map(x=>line(x.name,x.list.length)))+
-    section("Orders per product",products.map(x=>{
-      const units={}; x.list.forEach(i=>units[i.unit]=(units[i.unit]||0)+i.left);
-      return line(x.name,`${s(new Set(x.list.map(i=>i.id)).size)}, ${Object.entries(units).map(([u,n])=>`${n} ${u}`).join(" + ")}`);
-    }));
+  const qty=list=>{
+    const u={}; list.forEach(i=>u[i.unit]=(u[i.unit]||0)+i.left);
+    return Object.entries(u).map(([k,n])=>`${n} ${k}${n>1?"s":""}`).join(" + ");
+  };
+  const wasOpen=new Set([...document.querySelectorAll("#stats details[open]")].map(d=>d.dataset.k));
+  const drop=(key,name,total,rows)=>`<details data-k="${esc(key)}" ${wasOpen.has(key)?"open":""}>
+    <summary><bdi>${esc(name)}</bdi>: <b>${total}</b></summary><ul>${rows.join("")}</ul></details>`;
+  const addas=group(shown,o=>o.adda||"No Adda").map(a=>{
+    const shops=group(a.list,o=>o.shop);
+    return drop("a:"+a.name.toLowerCase(),a.name,`${shops.length} shop${shops.length>1?"s":""}`,
+      shops.map(x=>`<li><bdi>${esc(x.name)}</bdi></li>`));
+  });
+  const lines=shown.flatMap(o=>o.items.filter(i=>i.left>0).map(i=>({...i,shop:o.shop})));
+  const products=group(lines,i=>i.name).map(p=>drop("p:"+p.name.toLowerCase(),p.name,qty(p.list),
+    group(p.list,i=>i.shop).map(x=>`<li><bdi>${esc(x.name)}</bdi><b>${qty(x.list)}</b></li>`)));
+  $("stats").innerHTML=`<h3>Orders per Adda</h3>${addas.join("")||"None"}<h3 style="margin-top:12px">Orders per product</h3>${products.join("")||"None"}`;
 
   // keep numbers being typed when the list refreshes
   const typed={};
