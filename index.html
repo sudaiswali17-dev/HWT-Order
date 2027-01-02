@@ -50,6 +50,8 @@ li input{width:70px;padding:7px}
     </form>
   </details>
   <input dir="auto" autocomplete="off" id="search" type="search" placeholder="Search area">
+  <div class="row" style="margin-top:10px"><h3 id="count"></h3><button id="statsbtn">Show more</button></div>
+  <div id="stats" class="box" hidden></div>
   <div id="totals"></div>
   <div id="list"></div>
   <div class="row"><button id="backup">Download backup</button><button id="out">Log out</button></div>
@@ -163,6 +165,24 @@ function render(){
   $("totals").innerHTML=shown.length?`<div class="box"><h3>${q?"Total pending in this search":"Total pending, all areas"}</h3><ul>${
     Object.values(sum).map(i=>`<li><span><bdi>${esc(i.name)}</bdi></span><b>${i.left} ${i.unit}</b></li>`).join("")}</ul></div>`:"";
 
+  const s=n=>`${n} order${n===1?"":"s"}`;
+  $("count").textContent=q?`${s(shown.length)} in this search (${open.length} total)`:`Total: ${s(open.length)}`;
+  const group=pairs=>{
+    const g={};
+    pairs.forEach(([name,value])=>{const k=name.toLowerCase();(g[k]??={name,list:[]}).list.push(value)});
+    return Object.values(g).sort((a,b)=>b.list.length-a.list.length);
+  };
+  const section=(title,rows)=>`<h3>${title}</h3><ul>${rows.join("")||"<li>None</li>"}</ul>`;
+  const line=(name,v)=>`<li><bdi>${esc(name)}</bdi><b>${v}</b></li>`;
+  const products=group(shown.flatMap(o=>o.items.filter(i=>i.left>0).map(i=>[i.name,{...i,id:o.id}])));
+  $("stats").innerHTML=
+    section("Orders per Adda",group(shown.map(o=>[o.adda||"No Adda",1])).map(x=>line(x.name,x.list.length)))+
+    section("Orders per shop",group(shown.map(o=>[o.shop,1])).map(x=>line(x.name,x.list.length)))+
+    section("Orders per product",products.map(x=>{
+      const units={}; x.list.forEach(i=>units[i.unit]=(units[i.unit]||0)+i.left);
+      return line(x.name,`${s(new Set(x.list.map(i=>i.id)).size)}, ${Object.entries(units).map(([u,n])=>`${n} ${u}`).join(" + ")}`);
+    }));
+
   // keep numbers being typed when the list refreshes
   const typed={};
   document.querySelectorAll("#list input").forEach(x=>typed[x.dataset.k]=x.value);
@@ -180,6 +200,7 @@ function render(){
   document.querySelectorAll("#list input").forEach(x=>x.value=typed[x.dataset.k]||"");
 }
 $("search").oninput=render;
+$("statsbtn").onclick=()=>{$("stats").hidden=!$("stats").hidden;$("statsbtn").textContent=$("stats").hidden?"Show more":"Show less"};
 
 $("list").onclick=async e=>{
   const a=e.target.dataset.a; if(!a) return;
